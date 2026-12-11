@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.widget.ArrayAdapter
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -29,6 +30,13 @@ class MainActivity : AppCompatActivity() {
     private var starting = false
     private var activePreset: SpectrumControls.RangePreset = SpectrumControls.RangePreset.HUMAN
     private val prefs by lazy { getSharedPreferences(PREFS, MODE_PRIVATE) }
+    /** Settings sheet is closed on launch so the plot gets everything under the bar. */
+    private var sheetOpen = false
+    private val closeSheetOnBack = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() {
+            setSheetOpen(false)
+        }
+    }
 
     private val micPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
@@ -69,29 +77,50 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * Live (default) shows only the status line and the plot, which SpectrumView
-     * splits into the spectrum and the LOFARgram (top/bottom in portrait,
-     * left/right in landscape). Settings and Advanced open their control panels
-     * above the plot. Orientation is handled via configChanges so rotate does
-     * not restart capture.
+     * The plot fills everything under the control bar in both orientations.
+     * SpectrumView still splits that area (top/bottom in portrait, left/right
+     * in landscape) from [SpectrumControls.SplitRatio]. Settings and Advanced
+     * live in a sheet opened from the bar and take no space while it is closed.
+     * Orientation is handled via configChanges so rotate does not restart capture.
      */
     private fun setupTabs() {
-        binding.tabs.addTab(binding.tabs.newTab().setText(R.string.tab_live))
         binding.tabs.addTab(binding.tabs.newTab().setText(R.string.tab_basic))
         binding.tabs.addTab(binding.tabs.newTab().setText(R.string.tab_advanced))
         binding.tabs.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
             override fun onTabSelected(tab: TabLayout.Tab) {
-                val settings = tab.position == TAB_SETTINGS
-                val advanced = tab.position == TAB_ADVANCED
-                binding.panelBasic.visibility = if (settings) android.view.View.VISIBLE else android.view.View.GONE
-                binding.panelAdvanced.visibility = if (advanced) android.view.View.VISIBLE else android.view.View.GONE
-                if (advanced) syncAdvancedFieldsFromView()
+                applyChrome()
             }
 
             override fun onTabUnselected(tab: TabLayout.Tab) {}
             override fun onTabReselected(tab: TabLayout.Tab) {}
         })
-        binding.tabs.getTabAt(TAB_LIVE)?.select()
+        binding.btnSettings.setOnClickListener { setSheetOpen(!sheetOpen) }
+        binding.btnCloseSettings.setOnClickListener { setSheetOpen(false) }
+        binding.settingsScrim.setOnClickListener { setSheetOpen(false) }
+        onBackPressedDispatcher.addCallback(this, closeSheetOnBack)
+        setSheetOpen(false)
+    }
+
+    private fun setSheetOpen(open: Boolean) {
+        sheetOpen = open
+        closeSheetOnBack.isEnabled = open
+        applyChrome()
+    }
+
+    /** Show the page selected in the sheet, or neither panel when the sheet is closed. */
+    private fun applyChrome() {
+        val panels = ControlChrome.panels(
+            sheetOpen,
+            ControlChrome.pageForTab(binding.tabs.selectedTabPosition)
+        )
+        binding.panelBasic.visibility =
+            if (panels.basic) android.view.View.VISIBLE else android.view.View.GONE
+        binding.panelAdvanced.visibility =
+            if (panels.advanced) android.view.View.VISIBLE else android.view.View.GONE
+        val sheetVis = if (sheetOpen) android.view.View.VISIBLE else android.view.View.GONE
+        binding.settingsSheet.visibility = sheetVis
+        binding.settingsScrim.visibility = sheetVis
+        if (panels.advanced) syncAdvancedFieldsFromView()
     }
 
     private fun setupBasicControls() {
@@ -781,9 +810,6 @@ class MainActivity : AppCompatActivity() {
         const val KEY_SCOPE = "scope_enabled"
         const val KEY_PEAKS = "peaks_enabled"
         const val KEY_VIEW_MODE = "view_mode"
-        const val TAB_LIVE = 0
-        const val TAB_SETTINGS = 1
-        const val TAB_ADVANCED = 2
     }
 
     private fun simpleItemSelected(onSelected: () -> Unit) =
